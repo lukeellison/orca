@@ -175,7 +175,10 @@ export function applyWebSessionTabsStorePatch(
             payload: {
               ...pickParsedAgentStatusPayload({
                 ...notificationStatus,
-                ...(turnCompletedAt !== undefined ? { turnCompletedAt } : {})
+                ...(turnCompletedAt !== undefined ? { turnCompletedAt } : {}),
+                ...(turnCompletedAt !== undefined && surface.turnHeldByPendingWork
+                  ? { turnHeldByPendingWork: true as const }
+                  : {})
               }),
               stateStartedAt: notificationStatus.stateStartedAt,
               ...pickHostTurnEnd(notificationStatus),

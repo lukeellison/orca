@@ -4,9 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ClaudeHelperKillPoller } from '../../../shared/agent-hook-listener/providers/claude-helper-kill-poller'
 import {
+  clearPaneCacheState,
   createHookListenerState,
   seedLegacyAgentStatusForTests
 } from '../../../shared/agent-hook-listener/listener-state'
+import { cacheRelayLegacyAgentStatus } from '../../../shared/agent-status-legacy-relay-cache'
+import { ClaudeOwedNotificationExpiryTimers } from '../../../shared/claude-owed-notification-expiry-timers'
 import type { AgentHookEventPayload } from '../../../shared/agent-hook-listener/listener-event'
 import { createTestStore, makeTab } from '../store/slices/store-test-helpers'
 import { buildRunningAgentChildRowModels } from '../../../shared/running-agent-child-rows'
@@ -29,6 +32,7 @@ type MockStoreState = {
     notifications: {
       enabled: boolean
       agentTaskComplete: boolean
+      agentTaskCompleteWaitForBackgroundWork?: boolean
     }
   }
   ptyIdsByTabId: Record<string, string[]>
@@ -107,15 +111,27 @@ describe('Claude background-turn completion notifications', () => {
     vi.useRealTimers()
   })
 
-  async function play(events: { at: number; payload: Record<string, unknown> }[]): Promise<{
+  type PlayEvent = {
+    at: number
+    payload?: Record<string, unknown>
+    /** A terminal title the PTY lane sees on this pane. */
+    title?: string
+    /** Renderer reload: fresh modules, then the host replays its last row. */
+    reloadAndReplay?: true
+    /** No hook arrives until `at`; only the host's own timers may restate the row. */
+    quietUntil?: true
+  }
+
+  async function play(events: PlayEvent[]): Promise<{
     banners: { at: number; body: string | undefined; stateStartedAt: number | undefined }[]
     rows: HookRow[]
   }> {
-    const { observeAgentHookCompletionForNotification } =
+    let { observeAgentHookCompletionForNotification } =
       await import('./agent-hook-completion-notifications')
     const listener = createHookListenerState()
     const rows: HookRow[] = []
     let previous: HookRow | undefined
+    let ptyLane: { observeTitle: (title: string) => void } | undefined
     const banners: {
       at: number
       body: string | undefined
@@ -130,29 +146,79 @@ describe('Claude background-turn completion notifications', () => {
       })
     })
 
-    for (const event of events) {
-      vi.setSystemTime(event.at)
-      const normalized = normalizeHookPayload(
-        listener,
-        'claude',
-        { paneKey: PANE_KEY, payload: event.payload },
-        'production'
-      )
-      if (!normalized) {
-        continue
-      }
-      const row = pinStateStartedAt(previous, normalized.payload, event.at)
+    const hostTimers = new ClaudeOwedNotificationExpiryTimers(listener)
+    const deliver = (event: AgentHookEventPayload, at: number) => {
+      cacheRelayLegacyAgentStatus(listener, event, 16, (key) => clearPaneCacheState(listener, key))
+      const row = pinStateStartedAt(previous, event.payload, at)
       previous = row
       rows.push(row)
+      mockStoreState.agentStatusByPaneKey[PANE_KEY] = { ...row, updatedAt: at }
       observeAgentHookCompletionForNotification({
         paneKey: PANE_KEY,
         worktreeId: WORKTREE_ID,
         payload: row
       })
-      vi.advanceTimersByTime(HOOK_DONE_QUIET_MS)
+      hostTimers.arm(PANE_KEY, function publish(restated) {
+        deliver(restated, Date.now())
+        hostTimers.arm(PANE_KEY, publish)
+      })
     }
 
+    for (const event of events) {
+      if (event.quietUntil) {
+        vi.advanceTimersByTime(event.at - Date.now())
+        continue
+      }
+      vi.setSystemTime(event.at)
+      if (event.reloadAndReplay && previous) {
+        vi.resetModules()
+        ;({ observeAgentHookCompletionForNotification } =
+          await import('./agent-hook-completion-notifications'))
+        observeAgentHookCompletionForNotification({
+          paneKey: PANE_KEY,
+          worktreeId: WORKTREE_ID,
+          payload: previous,
+          seedOnly: true
+        })
+        continue
+      }
+      if (event.title !== undefined) {
+        ptyLane ??= await createPtyLane()
+        ptyLane.observeTitle(event.title)
+        continue
+      }
+      const normalized = normalizeHookPayload(
+        listener,
+        'claude',
+        { paneKey: PANE_KEY, payload: event.payload ?? {} },
+        'production'
+      )
+      if (!normalized) {
+        continue
+      }
+      deliver(normalized, event.at)
+      vi.advanceTimersByTime(HOOK_DONE_QUIET_MS)
+    }
+    hostTimers.clearAll()
+
     return { banners, rows }
+  }
+
+  // The pane's PTY lane: same pane identity store, title authority from the real hook-lane check.
+  async function createPtyLane() {
+    const { createAgentCompletionCoordinator } =
+      await import('@/components/terminal-pane/agent-completion-coordinator')
+    const { hookLaneTitleTurnEndEvidence } = await import('./agent-hook-turn-end-ownership')
+    return createAgentCompletionCoordinator({
+      paneKey: PANE_KEY,
+      statusLane: 'pty',
+      getPtyId: () => 'pty-1',
+      inspectProcess: async () => ({ foregroundProcess: 'claude', hasChildProcesses: true }),
+      dispatchCompletion: vi.fn(),
+      isLive: () => true,
+      titleTurnEndEvidence: (title, foregroundAgent) =>
+        hookLaneTitleTurnEndEvidence(PANE_KEY, 'pty-1', title, foregroundAgent)
+    })
   }
 
   it('announces a subagent turn at Stop with that turn’s text, not when the child later drains', async () => {
@@ -382,5 +448,404 @@ describe('Claude background-turn completion notifications', () => {
       await rm(dir, { recursive: true, force: true })
       actualStore = undefined
     }
+  })
+
+  describe('when waiting for background work', () => {
+    beforeEach(() => {
+      mockStoreState.settings.notifications.agentTaskCompleteWaitForBackgroundWork = true
+    })
+
+    it('stays silent for turns a subagent holds open and announces once when it drains', async () => {
+      const { banners, rows } = await play([
+        {
+          at: 1_700_000_000_000,
+          payload: { hook_event_name: 'UserPromptSubmit', prompt: 'review the PR' }
+        },
+        {
+          at: 1_700_000_001_000,
+          payload: {
+            hook_event_name: 'SubagentStart',
+            agent_id: 'a1',
+            agent_type: 'general-purpose'
+          }
+        },
+        {
+          at: 1_700_000_006_000,
+          payload: {
+            hook_event_name: 'Stop',
+            last_assistant_message: 'Reviewer started.',
+            background_tasks: [{ id: 'a1', type: 'subagent', status: 'running' }]
+          }
+        },
+        {
+          at: 1_700_000_010_000,
+          payload: { hook_event_name: 'UserPromptSubmit', prompt: 'any news?' }
+        },
+        {
+          at: 1_700_000_011_000,
+          payload: {
+            hook_event_name: 'Stop',
+            last_assistant_message: 'Still reviewing.',
+            background_tasks: [{ id: 'a1', type: 'subagent', status: 'running' }]
+          }
+        },
+        {
+          at: 1_700_000_055_000,
+          payload: { hook_event_name: 'SubagentStop', agent_id: 'a1' }
+        }
+      ])
+
+      expect(
+        rows.filter((row) => row.turnCompletedAt !== undefined && row.state === 'working')
+      ).toHaveLength(2)
+      expect(rows.at(-1)).toMatchObject({ state: 'done', turnCompletedAt: 1_700_000_011_000 })
+      expect(banners).toHaveLength(1)
+      expect(banners[0]?.at).toBeGreaterThanOrEqual(1_700_000_055_000)
+      expect(banners[0]?.body).toBe('Still reviewing.')
+    })
+
+    const subagentHeldOpenThenDrains = (middle: PlayEvent[]): PlayEvent[] => [
+      {
+        at: 1_700_000_000_000,
+        payload: { hook_event_name: 'UserPromptSubmit', prompt: 'review the PR' }
+      },
+      {
+        at: 1_700_000_001_000,
+        payload: { hook_event_name: 'SubagentStart', agent_id: 'a1', agent_type: 'general-purpose' }
+      },
+      {
+        at: 1_700_000_006_000,
+        payload: {
+          hook_event_name: 'Stop',
+          last_assistant_message: 'Reviewer started.',
+          background_tasks: [{ id: 'a1', type: 'subagent', status: 'running' }]
+        }
+      },
+      ...middle,
+      {
+        at: 1_700_000_055_000,
+        payload: { hook_event_name: 'SubagentStop', agent_id: 'a1' }
+      }
+    ]
+
+    it('announces the drain once even when the idle title arrived at the held-open Stop', async () => {
+      const { banners } = await play(
+        subagentHeldOpenThenDrains([
+          { at: 1_700_000_006_100, title: '⠂ Claude Code' },
+          { at: 1_700_000_006_200, title: '✳ Claude Code' },
+          { at: 1_700_000_010_000, title: '✳ Claude Code' }
+        ])
+      )
+
+      expect(banners).toHaveLength(1)
+      expect(banners[0]?.at).toBeGreaterThanOrEqual(1_700_000_055_000)
+    })
+
+    it('announces the drain once after a reload replays the held-open row', async () => {
+      const { banners } = await play(
+        subagentHeldOpenThenDrains([{ at: 1_700_000_020_000, reloadAndReplay: true }])
+      )
+
+      expect(banners).toHaveLength(1)
+      expect(banners[0]?.at).toBeGreaterThanOrEqual(1_700_000_055_000)
+    })
+
+    it('still notifies a permission prompt raised while a background shell runs', async () => {
+      const { banners, rows } = await play([
+        {
+          at: 1_700_000_000_000,
+          payload: { hook_event_name: 'UserPromptSubmit', prompt: 'start the server' }
+        },
+        {
+          at: 1_700_000_000_500,
+          payload: {
+            hook_event_name: 'PostToolUse',
+            tool_name: 'Bash',
+            tool_response: { backgroundTaskId: 'shell-1' }
+          }
+        },
+        {
+          at: 1_700_000_001_000,
+          payload: {
+            hook_event_name: 'Stop',
+            last_assistant_message: 'Dev server is up.',
+            background_tasks: [{ id: 'shell-1', type: 'shell', status: 'running' }]
+          }
+        },
+        {
+          at: 1_700_000_010_000,
+          payload: { hook_event_name: 'UserPromptSubmit', prompt: 'restart it' }
+        },
+        {
+          at: 1_700_000_011_000,
+          payload: {
+            hook_event_name: 'PermissionRequest',
+            tool_name: 'Bash',
+            tool_input: { command: 'pnpm dev' }
+          }
+        }
+      ])
+
+      expect(rows.at(-1)?.state).toBe('waiting')
+      expect(banners).toHaveLength(1)
+      expect(banners[0]?.at).toBe(1_700_000_011_000)
+    })
+  })
+
+  describe('which background tasks hold the notification back', () => {
+    const T0 = 1_700_000_000_000
+    const prompt = { at: T0, payload: { hook_event_name: 'UserPromptSubmit', prompt: 'go' } }
+    const stop = (at: number, backgroundTasks: Record<string, unknown>[]) => ({
+      at,
+      payload: {
+        hook_event_name: 'Stop',
+        last_assistant_message: 'Finished.',
+        background_tasks: backgroundTasks
+      }
+    })
+    const running = (id: string, type: string) => ({ id, type, status: 'running' })
+    const childEvent = (at: number, agentId: string, payload: Record<string, unknown>) => ({
+      at,
+      payload: { agent_id: agentId, ...payload }
+    })
+    const bashLaunch = (id: string) => ({
+      hook_event_name: 'PostToolUse',
+      tool_name: 'Bash',
+      tool_response: { stdout: '', backgroundTaskId: id }
+    })
+
+    async function bannersWhenWaiting(events: PlayEvent[], wait = true): Promise<number> {
+      mockStoreState.settings.notifications.agentTaskCompleteWaitForBackgroundWork = wait
+      const { banners } = await play(events)
+      return banners.length
+    }
+
+    it('notifies when only an endless watcher is listed', async () => {
+      expect(await bannersWhenWaiting([prompt, stop(T0 + 1_000, [running('s1', 'monitor')])])).toBe(
+        1
+      )
+    })
+
+    it('stays silent for a watcher beside a running subagent', async () => {
+      const events = [
+        prompt,
+        { at: T0 + 500, payload: { hook_event_name: 'SubagentStart', agent_id: 'a1' } },
+        stop(T0 + 1_000, [running('s1', 'monitor'), running('a1', 'subagent')])
+      ]
+      expect(await bannersWhenWaiting(events)).toBe(0)
+    })
+
+    it('notifies when only the lead’s Monitor-tool task is listed', async () => {
+      const events = [
+        prompt,
+        {
+          at: T0 + 500,
+          payload: {
+            hook_event_name: 'PostToolUse',
+            tool_name: 'Monitor',
+            tool_response: { taskId: 'b1', timeoutMs: 600_000 }
+          }
+        },
+        stop(T0 + 1_000, [running('b1', 'shell')])
+      ]
+      expect(await bannersWhenWaiting(events)).toBe(1)
+    })
+
+    it('stays silent for a lead Bash shell until it ends, then notifies once', async () => {
+      const held = [
+        prompt,
+        { at: T0 + 500, payload: bashLaunch('b2') },
+        stop(T0 + 1_000, [running('b2', 'shell')])
+      ]
+      expect(await bannersWhenWaiting(held)).toBe(0)
+      vi.resetModules()
+      expect(
+        await bannersWhenWaiting([
+          ...held,
+          {
+            at: T0 + 60_000,
+            payload: {
+              hook_event_name: 'UserPromptSubmit',
+              prompt:
+                '<task-notification><task-id>b2</task-id><status>completed</status><summary>done</summary></task-notification>'
+            }
+          },
+          stop(T0 + 61_000, [])
+        ])
+      ).toBe(1)
+    })
+
+    it('notifies for a shell left by a subagent that handed back', async () => {
+      const events = [
+        prompt,
+        { at: T0 + 100, payload: { hook_event_name: 'SubagentStart', agent_id: 'a1' } },
+        childEvent(T0 + 200, 'a1', bashLaunch('b3')),
+        childEvent(T0 + 300, 'a1', {
+          hook_event_name: 'PreToolUse',
+          tool_name: 'SubagentHandback'
+        }),
+        { at: T0 + 400, payload: { hook_event_name: 'SubagentStop', agent_id: 'a1' } },
+        stop(T0 + 1_000, [running('b3', 'shell')])
+      ]
+      expect(await bannersWhenWaiting(events)).toBe(1)
+    })
+
+    it('stays silent while a parked subagent waits on its own shell', async () => {
+      const events = [
+        prompt,
+        { at: T0 + 100, payload: { hook_event_name: 'SubagentStart', agent_id: 'a1' } },
+        childEvent(T0 + 200, 'a1', bashLaunch('b4')),
+        { at: T0 + 400, payload: { hook_event_name: 'SubagentStop', agent_id: 'a1' } },
+        stop(T0 + 1_000, [running('b4', 'shell')])
+      ]
+      expect(await bannersWhenWaiting(events)).toBe(0)
+    })
+
+    it('notifies for a subagent’s shell once that subagent has been quiet for 30 minutes', async () => {
+      const events = [
+        prompt,
+        { at: T0 + 100, payload: { hook_event_name: 'SubagentStart', agent_id: 'a1' } },
+        childEvent(T0 + 200, 'a1', bashLaunch('b5')),
+        { at: T0 + 400, payload: { hook_event_name: 'SubagentStop', agent_id: 'a1' } },
+        stop(T0 + 31 * 60_000, [running('b5', 'shell')])
+      ]
+      expect(await bannersWhenWaiting(events)).toBe(1)
+    })
+
+    it('notifies when only a session cron keeps the pane working', async () => {
+      const cronOnly = stop(T0 + 1_000, [])
+      const events = [
+        prompt,
+        { ...cronOnly, payload: { ...cronOnly.payload, session_crons: [{ id: 'c1' }] } }
+      ]
+      mockStoreState.settings.notifications.agentTaskCompleteWaitForBackgroundWork = true
+      const { banners, rows } = await play(events)
+      expect(rows.at(-1)).toMatchObject({ state: 'working', turnCompletedAt: T0 + 1_000 })
+      expect(rows.at(-1)?.turnHeldByPendingWork).toBeUndefined()
+      expect(banners).toHaveLength(1)
+    })
+
+    it('notifies for a shell whose launch it never saw', async () => {
+      expect(await bannersWhenWaiting([prompt, stop(T0 + 1_000, [running('b9', 'shell')])])).toBe(1)
+    })
+
+    it('stays silent for a running workflow', async () => {
+      expect(
+        await bannersWhenWaiting([prompt, stop(T0 + 1_000, [running('w1', 'workflow')])])
+      ).toBe(0)
+    })
+
+    it('notifies once a parked subagent goes quiet, with no further Stop', async () => {
+      const quietUntil = (at: number): PlayEvent[] => [
+        prompt,
+        { at: T0 + 100, payload: { hook_event_name: 'SubagentStart', agent_id: 'a1' } },
+        childEvent(T0 + 200, 'a1', bashLaunch('b6')),
+        { at: T0 + 400, payload: { hook_event_name: 'SubagentStop', agent_id: 'a1' } },
+        stop(T0 + 1_000, [running('b6', 'shell')]),
+        { at, quietUntil: true }
+      ]
+      expect(await bannersWhenWaiting(quietUntil(T0 + 29 * 60_000))).toBe(0)
+      vi.resetModules()
+      expect(await bannersWhenWaiting(quietUntil(T0 + 32 * 60_000))).toBe(1)
+    })
+
+    it('notifies once a lead shell that never ends has held for 30 minutes, with no further Stop', async () => {
+      const quietUntil = (at: number): PlayEvent[] => [
+        prompt,
+        { at: T0 + 500, payload: bashLaunch('b7') },
+        stop(T0 + 1_000, [running('b7', 'shell')]),
+        { at, quietUntil: true }
+      ]
+      expect(await bannersWhenWaiting(quietUntil(T0 + 29 * 60_000))).toBe(0)
+      vi.resetModules()
+      expect(await bannersWhenWaiting(quietUntil(T0 + 31 * 60_000))).toBe(1)
+    })
+
+    it('stays held through a subagent permission prompt, then announces the drain once', async () => {
+      const events: PlayEvent[] = [
+        prompt,
+        { at: T0 + 100, payload: { hook_event_name: 'SubagentStart', agent_id: 'a1' } },
+        stop(T0 + 1_000, [running('a1', 'subagent')]),
+        childEvent(T0 + 10_000, 'a1', {
+          hook_event_name: 'PermissionRequest',
+          tool_name: 'Bash',
+          tool_input: { command: 'rm x' },
+          tool_use_id: 'tu1'
+        }),
+        childEvent(T0 + 12_000, 'a1', {
+          hook_event_name: 'PostToolUse',
+          tool_name: 'Bash',
+          tool_response: { stdout: '' },
+          tool_use_id: 'tu1'
+        }),
+        childEvent(T0 + 30_000, 'a1', { hook_event_name: 'PreToolUse', tool_name: 'Read' }),
+        { at: T0 + 55_000, payload: { hook_event_name: 'SubagentStop', agent_id: 'a1' } }
+      ]
+      mockStoreState.settings.notifications.agentTaskCompleteWaitForBackgroundWork = true
+      const { banners } = await play(events)
+      // The prompt itself, then the drain.
+      expect(banners).toHaveLength(2)
+      expect(banners[0]?.at).toBe(T0 + 10_000)
+      expect(banners[1]?.at).toBeGreaterThanOrEqual(T0 + 55_000)
+    })
+
+    it('announces once, at the lead’s wake-up end, when a parked subagent hands back after its shell ends', async () => {
+      mockStoreState.settings.notifications.agentTaskCompleteWaitForBackgroundWork = true
+      const { banners } = await play([
+        prompt,
+        { at: T0 + 100, payload: { hook_event_name: 'SubagentStart', agent_id: 'a1' } },
+        childEvent(T0 + 200, 'a1', bashLaunch('b4')),
+        { at: T0 + 400, payload: { hook_event_name: 'SubagentStop', agent_id: 'a1' } },
+        stop(T0 + 1_000, [running('b4', 'shell')]),
+        childEvent(T0 + 60_000, 'a1', { hook_event_name: 'PreToolUse', tool_name: 'Read' }),
+        childEvent(T0 + 61_000, 'a1', {
+          hook_event_name: 'PreToolUse',
+          tool_name: 'SubagentHandback'
+        }),
+        { at: T0 + 61_500, payload: { hook_event_name: 'SubagentStop', agent_id: 'a1' } },
+        {
+          at: T0 + 62_000,
+          payload: {
+            hook_event_name: 'UserPromptSubmit',
+            prompt:
+              '<task-notification><task-id>a1</task-id><status>completed</status><summary>done</summary></task-notification>'
+          }
+        },
+        stop(T0 + 63_000, [])
+      ])
+      expect(banners).toHaveLength(1)
+      expect(banners[0]?.at).toBeGreaterThanOrEqual(T0 + 63_000)
+    })
+
+    it('still notifies after a hand-back whose wake-up never arrives', async () => {
+      const events: PlayEvent[] = [
+        prompt,
+        { at: T0 + 100, payload: { hook_event_name: 'SubagentStart', agent_id: 'a1' } },
+        childEvent(T0 + 200, 'a1', bashLaunch('b8')),
+        { at: T0 + 400, payload: { hook_event_name: 'SubagentStop', agent_id: 'a1' } },
+        stop(T0 + 1_000, [running('b8', 'shell')]),
+        childEvent(T0 + 10_000, 'a1', {
+          hook_event_name: 'PreToolUse',
+          tool_name: 'SubagentHandback'
+        }),
+        { at: T0 + 3 * 60_000, quietUntil: true }
+      ]
+      expect(await bannersWhenWaiting(events)).toBe(1)
+    })
+
+    it('notifies when only a teammate is listed', async () => {
+      expect(
+        await bannersWhenWaiting([prompt, stop(T0 + 1_000, [running('t1', 'teammate')])])
+      ).toBe(1)
+    })
+
+    it('keeps today’s behaviour with the setting off', async () => {
+      const events = [
+        prompt,
+        { at: T0 + 500, payload: bashLaunch('b2') },
+        stop(T0 + 1_000, [running('b2', 'shell')])
+      ]
+      expect(await bannersWhenWaiting(events, false)).toBe(1)
+    })
   })
 })

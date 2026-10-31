@@ -147,6 +147,27 @@ export function NotificationsPane({
         }
       />
 
+      <div className="ml-4 border-l border-border pl-4">
+        <NotificationSettingToggle
+          label={translate(
+            'auto.components.settings.NotificationsPane.3e8b1f0c52',
+            'Wait for Background Work'
+          )}
+          description={translate(
+            'auto.components.settings.NotificationsPane.9c4d27a6e1',
+            "Only notify once background agents and shells have finished; endless watchers like monitors don't count. Replies that end while that work runs stay silent, even if they ask a question."
+          )}
+          checked={notificationSettings.agentTaskCompleteWaitForBackgroundWork}
+          disabled={!notificationSettings.enabled || !notificationSettings.agentTaskComplete}
+          onToggle={() =>
+            void updateNotificationSettings({
+              agentTaskCompleteWaitForBackgroundWork:
+                !notificationSettings.agentTaskCompleteWaitForBackgroundWork
+            })
+          }
+        />
+      </div>
+
       <NotificationSettingToggle
         icon={<Siren className="size-4" />}
         label={translate('auto.components.settings.NotificationsPane.591fe605b9', 'Terminal Bell')}

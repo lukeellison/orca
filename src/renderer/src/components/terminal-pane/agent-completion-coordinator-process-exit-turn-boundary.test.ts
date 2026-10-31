@@ -53,6 +53,61 @@ describe('agent completion coordinator process-exit turn boundary', () => {
     })
   }
 
+  it('stops holding a turn for background work once its completion state resets', () => {
+    const waiting = createAgentCompletionCoordinator({
+      paneKey: 'tab-2:leaf-2',
+      statusLane: 'hook',
+      getPtyId: () => 'pty-2',
+      inspectProcess: vi.fn(async () => processResult(null)),
+      dispatchCompletion: vi.fn(),
+      waitsForBackgroundWork: () => true,
+      isLive: () => true
+    })
+    const turn = { prompt: 'go', agentType: 'claude' as const, stateStartedAt: 1 }
+    waiting.observeHookStatus({ ...turn, state: 'working' })
+    waiting.observeHookStatus({
+      ...turn,
+      state: 'working',
+      turnCompletedAt: 2,
+      turnHeldByPendingWork: true
+    })
+    expect(waiting.isHoldingTurnForBackgroundWork()).toBe(true)
+
+    waiting.resetCompletionState()
+
+    expect(waiting.isHoldingTurnForBackgroundWork()).toBe(false)
+    waiting.dispose()
+  })
+
+  it('notifies an exit after an idle title the hook lane held for background work', async () => {
+    const ptyDispatch = vi.fn()
+    let result = processResult('claude')
+    const ptyLane = createAgentCompletionCoordinator({
+      paneKey,
+      statusLane: 'pty',
+      getPtyId: () => 'pty-1',
+      inspectProcess: vi.fn(async () => result),
+      dispatchCompletion: ptyDispatch,
+      isLive: () => true,
+      titleTurnEndEvidence: () => 'identified',
+      isTurnHeldOpen: () => true
+    })
+    ptyLane.startProcessTracking()
+    await vi.advanceTimersByTimeAsync(2_000)
+    await flushAsyncTicks()
+    ptyLane.observeTitle('⠂ Claude Code')
+    ptyLane.observeTitle('✳ Claude Code')
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(ptyDispatch).not.toHaveBeenCalled()
+
+    result = processResult('zsh', false)
+    await vi.advanceTimersByTimeAsync(3_000)
+    await flushAsyncTicks()
+
+    expect(ptyDispatch).toHaveBeenCalledTimes(1)
+    ptyLane.dispose()
+  })
+
   it('still treats a hook Done with no new turn as the exited process completion', async () => {
     const { ptyLane } = await notifyProcessExit()
     const hookDispatch = vi.fn()

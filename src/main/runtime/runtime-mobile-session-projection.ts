@@ -271,10 +271,10 @@ export function projectRuntimeMobileSessionTabs(
       | undefined
     const { turnCompletedAt: projectedTurnCompletedAt, ...clientStatusFields } =
       projectedStatusEntry ?? {}
-    const rawTurnCompletedAt =
-      hookAgentStatus?.live?.payload.turnCompletedAt ??
-      selectRuntimeHookAgentRowForPane(getHookRowsForPane(paneKey)).live?.payload.turnCompletedAt ??
-      projectedTurnCompletedAt
+    const livePayload =
+      hookAgentStatus?.live?.payload ??
+      selectRuntimeHookAgentRowForPane(getHookRowsForPane(paneKey)).live?.payload
+    const rawTurnCompletedAt = livePayload?.turnCompletedAt ?? projectedTurnCompletedAt
     const turnCompletedAt =
       typeof rawTurnCompletedAt === 'number' && Number.isFinite(rawTurnCompletedAt)
         ? rawTurnCompletedAt
@@ -296,6 +296,9 @@ export function projectRuntimeMobileSessionTabs(
       ...(launchAgent ? { launchAgent } : {}),
       ...clientAgentStatus,
       ...(turnCompletedAt !== undefined ? { turnCompletedAt } : {}),
+      ...(turnCompletedAt !== undefined && livePayload?.turnHeldByPendingWork
+        ? { turnHeldByPendingWork: true as const }
+        : {}),
       ...(tab.parentLayout ? { parentLayout: tab.parentLayout } : {}),
       ...(tab.startupCwd ? { startupCwd: tab.startupCwd } : {}),
       ...(tab.color != null ? { color: tab.color } : {}),

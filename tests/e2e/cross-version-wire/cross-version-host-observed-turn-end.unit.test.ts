@@ -1,7 +1,9 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { importReleaseCheckoutModule, materializeReleaseCheckout } from './release-checkout'
 import { projectStructuredAgentSessionStatusSummary } from '../../../src/shared/structured-agent-session-projection'
 import type { AgentJournalRenderItem } from '../../../src/shared/agent-session-journal-types'
+import type { ParsedAgentStatusPayload } from '../../../src/shared/agent-status-types'
+import { createAgentCompletionCoordinator } from '../../../src/renderer/src/components/terminal-pane/agent-completion-coordinator'
 
 // Pin an older reader that validates mainAgent.outcome; new interruption/unconfirmed arms must retain its normal done fallback.
 const OLD_REF = 'v1.4.214'
@@ -22,20 +24,30 @@ type OldBuild = {
   }
   isAdmissibleAgentJournalRenderItem: (value: unknown) => boolean
   readAgentJournalTurnOutcome: (turn: { outcome?: string } | null | undefined) => string | null
+  createHookListenerState: () => unknown
+  normalizeHookPayload: (
+    state: unknown,
+    source: 'claude',
+    body: { paneKey: string; payload: Record<string, unknown> },
+    env: 'production'
+  ) => { payload: ParsedAgentStatusPayload } | null
 }
 
 let old: OldBuild
 
 beforeAll(async () => {
   const checkout = await materializeReleaseCheckout(OLD_REF)
-  const [types, agentStatus, fold, sleeping, journalSchemas, turnRecord] = await Promise.all([
-    importReleaseCheckoutModule(checkout, 'src/shared/agent-status-types.ts'),
-    importReleaseCheckoutModule(checkout, 'src/shared/structured-agent-session-agent-status.ts'),
-    importReleaseCheckoutModule(checkout, 'src/shared/agent-lead-status-fold.ts'),
-    importReleaseCheckoutModule(checkout, 'src/shared/workspace-session-sleeping-agents.ts'),
-    importReleaseCheckoutModule(checkout, 'src/shared/agent-session-journal-schemas.ts'),
-    importReleaseCheckoutModule(checkout, 'src/shared/agent-session-turn-record.ts')
-  ])
+  const [types, agentStatus, fold, sleeping, journalSchemas, turnRecord, listener, listenerState] =
+    await Promise.all([
+      importReleaseCheckoutModule(checkout, 'src/shared/agent-status-types.ts'),
+      importReleaseCheckoutModule(checkout, 'src/shared/structured-agent-session-agent-status.ts'),
+      importReleaseCheckoutModule(checkout, 'src/shared/agent-lead-status-fold.ts'),
+      importReleaseCheckoutModule(checkout, 'src/shared/workspace-session-sleeping-agents.ts'),
+      importReleaseCheckoutModule(checkout, 'src/shared/agent-session-journal-schemas.ts'),
+      importReleaseCheckoutModule(checkout, 'src/shared/agent-session-turn-record.ts'),
+      importReleaseCheckoutModule(checkout, 'src/shared/agent-hook-listener.ts'),
+      importReleaseCheckoutModule(checkout, 'src/shared/agent-hook-listener/listener-state.ts')
+    ])
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the pinned release exports each member read below by these names; a missing one fails the test.
   old = {
     ...types,
@@ -43,7 +55,9 @@ beforeAll(async () => {
     ...fold,
     ...sleeping,
     ...journalSchemas,
-    ...turnRecord
+    ...turnRecord,
+    ...listener,
+    ...listenerState
   } as unknown as OldBuild
 }, SUITE_TIMEOUT_MS)
 
@@ -147,5 +161,39 @@ describe('an older desktop reading a host-observed turn end', () => {
       expect(parsed.success, outcome).toBe(true)
       expect(parsed.data?.['tab1:pane-1'], outcome).toMatchObject({ prompt: 'continue' })
     }
+  })
+})
+
+describe('a newer desktop waiting for background work, reading an older host', () => {
+  it('still announces a held turn the older host could not mark as pending work', () => {
+    const paneKey = 'tab-1:11111111-1111-4111-8111-111111111111'
+    const listener = old.createHookListenerState()
+    const dispatchCompletion = vi.fn()
+    const coordinator = createAgentCompletionCoordinator({
+      paneKey,
+      getPtyId: () => 'pty-1',
+      inspectProcess: vi.fn(),
+      dispatchCompletion,
+      waitsForBackgroundWork: () => true,
+      isLive: () => true
+    })
+    let held: { state: string; turnCompletedAt?: number } | undefined
+    for (const payload of [
+      { hook_event_name: 'UserPromptSubmit', prompt: 'review the PR' },
+      { hook_event_name: 'SubagentStart', agent_id: 'a1' },
+      {
+        hook_event_name: 'Stop',
+        background_tasks: [{ id: 'a1', type: 'subagent', status: 'running' }]
+      }
+    ]) {
+      const row = old.normalizeHookPayload(listener, 'claude', { paneKey, payload }, 'production')
+      if (row) {
+        held = row.payload
+        coordinator.observeHookStatus({ ...row.payload, stateStartedAt: 1 })
+      }
+    }
+    expect(held).toMatchObject({ state: 'working', turnCompletedAt: expect.any(Number) })
+    expect(dispatchCompletion).toHaveBeenCalledTimes(1)
+    coordinator.dispose()
   })
 })

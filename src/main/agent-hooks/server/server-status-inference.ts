@@ -309,6 +309,7 @@ export abstract class AgentHookServerStatusInference extends AgentHookServerRowO
         ...(restored.turnCompletedAt !== undefined
           ? { turnCompletedAt: restored.turnCompletedAt }
           : {}),
+        ...(restored.turnHeldByPendingWork ? { turnHeldByPendingWork: true as const } : {}),
         ...(payload.subagents ? { subagents: payload.subagents } : {}),
         mainAgent: restored.mainAgent
       }

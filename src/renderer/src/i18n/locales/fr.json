@@ -8217,6 +8217,8 @@
           "591fe605b9": "Sonnerie du terminal",
           "55f901a59b": "Un agent de codage termine et devient inactif.",
           "ca76d06fd2": "Tâche d'agent terminée",
+          "3e8b1f0c52": "Attendre la fin du travail en arrière-plan",
+          "9c4d27a6e1": "Notifier seulement une fois les agents et shells en arrière-plan terminés ; les observateurs sans fin, comme les moniteurs, ne comptent pas. Les réponses qui se terminent pendant ce travail restent silencieuses, même si elles posent une question.",
           "deff6d30da": "Notifications système natives pour les événements en arrière-plan.",
           "841c8c549f": "Activer les notifications",
           "0fadad17ce": "Impossible de lire le son de notification",

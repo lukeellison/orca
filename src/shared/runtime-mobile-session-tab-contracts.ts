@@ -25,6 +25,8 @@ export type RuntimeMobileSessionTerminalTab = {
   agentStatus?: AgentStatusEntry | null
   /** Event-only lead-turn end time for paired clients; never persisted in AgentStatusEntry. */
   turnCompletedAt?: number
+  /** Beside turnCompletedAt: finite background work holds that turn. Absent from older hosts. */
+  turnHeldByPendingWork?: true
   launchAgent?: TuiAgent
   startupCwd?: string
   parentLayout?: TerminalLayoutSnapshot

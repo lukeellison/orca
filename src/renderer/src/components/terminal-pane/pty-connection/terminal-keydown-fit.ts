@@ -12,6 +12,7 @@ import { isFreshNonDoneAgentStatus } from '../../../../../shared/agent-status-ty
 import { isCtrlCKeyEvent, isPlainEscapeKeyEvent } from '../agent-interrupt-inference'
 import { createAgentCompletionCoordinator } from '../agent-completion-coordinator'
 import { dispatchAgentHookTerminalLifecycle } from '../agent-hook-terminal-lifecycle'
+import { hookLaneHoldsTurnForBackgroundWork } from '@/hooks/agent-hook-completion-notifications'
 import {
   hookLaneOwnsAgentTurnEnds,
   hookLaneTitleTurnEndEvidence
@@ -20,12 +21,25 @@ import { absorbBurstBellForHookOwnedIdle } from './agent-task-complete-notify'
 import { resolveCompatibleAgentTypeForOwner } from '../../../../../shared/agent-title-owner'
 import { registerTerminalSideEffectFactConsumer } from '../terminal-side-effect-facts-handler'
 
-import { isAgentTaskCompleteTrackingEnabled } from './agent-task-complete-settings'
+import {
+  isAgentTaskCompleteTrackingEnabled,
+  isAgentTaskCompleteWaitingForBackgroundWork,
+  isPaneAgentRowWorking
+} from './agent-task-complete-settings'
 import { isAgentProcessInspectionCostly } from '../agent-process-inspection-cost'
 import { isRemoteExecutionHostPtyId } from '../../../../../shared/remote-execution-host-pty-id'
 import { retireLiveAgentRowOnConfirmedProcessExit } from './confirmed-process-exit-row-retire'
 
 import type { ConnectPanePtySession } from './connect-pane-pty-session'
+
+/** Either lane may carry this pane's hook rows: the hook lane locally, this pane's own lane for renderer-owned status. */
+export function isPaneTurnHeldForBackgroundWork(session: ConnectPanePtySession): boolean {
+  return (
+    (session.agentCompletionCoordinator?.isHoldingTurnForBackgroundWork() === true ||
+      hookLaneHoldsTurnForBackgroundWork(session.cacheKey)) &&
+    isPaneAgentRowWorking(session.cacheKey)
+  )
+}
 
 /** Keydown intent, PTY fit binding, side-effect fact consumption, and the agent completion coordinator. */
 export function installTerminalKeydownFit(session: ConnectPanePtySession): void {
@@ -179,6 +193,7 @@ export function installTerminalKeydownFit(session: ConnectPanePtySession): void 
     confirmForegroundProcess: confirmRuntimeTerminalForegroundProcess,
     dispatchHookLifecycle: (payload) =>
       dispatchAgentHookTerminalLifecycle(session.cacheKey, payload),
+    waitsForBackgroundWork: isAgentTaskCompleteWaitingForBackgroundWork,
     titleTurnEndEvidence: (title, foregroundAgent) =>
       hookLaneTitleTurnEndEvidence(
         session.cacheKey,
@@ -187,6 +202,7 @@ export function installTerminalKeydownFit(session: ConnectPanePtySession): void 
         foregroundAgent
       ),
     onHookOwnedTitleIdle: () => absorbBurstBellForHookOwnedIdle(session),
+    isTurnHeldOpen: () => isPaneTurnHeldForBackgroundWork(session),
     shouldSuppressProcessReplacementCompletion: (exited, replacement) => {
       // Why: the hook lane owns this pane's turn ends and its last turn ended, so quitting ends none.
       if (hookLaneOwnsAgentTurnEnds(session.cacheKey, session.transport.getPtyId(), exited.agent)) {

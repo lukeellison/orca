@@ -24,6 +24,7 @@ export function terminalStatusPayloadMatchesHook(
     cachedHookPayload.interrupted === terminalPayload.interrupted &&
     // A session-boundary done must never dedupe against a real done (STA-3386).
     cachedHookPayload.sessionBoundary === terminalPayload.sessionBoundary &&
+    // OSC never carries turnHeldByPendingWork; only the hook row states it, so it is not compared.
     (cachedHookPayload.turnCompletedAt === terminalPayload.turnCompletedAt ||
       (preserveActiveTurnStamp && terminalPayload.turnCompletedAt === undefined))
   )

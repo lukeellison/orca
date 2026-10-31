@@ -7957,6 +7957,8 @@
           "591fe605b9": "Campana del terminal",
           "55f901a59b": "Un agente de programación termina y queda inactivo.",
           "ca76d06fd2": "Tarea del agente completada",
+          "3e8b1f0c52": "Esperar al trabajo en segundo plano",
+          "9c4d27a6e1": "Notifica solo cuando terminen los agentes y shells en segundo plano; los observadores sin fin, como los monitores, no cuentan. Las respuestas que terminan mientras ese trabajo sigue no notifican, aunque hagan una pregunta.",
           "deff6d30da": "Notificaciones nativas del sistema para eventos en segundo plano.",
           "841c8c549f": "Habilitar notificaciones",
           "0fadad17ce": "No se pudo reproducir el sonido de notificación",

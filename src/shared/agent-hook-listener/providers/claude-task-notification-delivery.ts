@@ -27,7 +27,7 @@ export function trackClaudeTaskNotificationDelivery(
     if (launch) {
       const launched = tasks ?? new Map()
       state.claudeLaunchedBackgroundTasksByPaneKey.set(paneKey, launched)
-      recordClaudeBackgroundTaskLaunch(launched, launch)
+      recordClaudeBackgroundTaskLaunch(launched, launch, { now: Date.now() })
     } else if (tasks && toolName === 'TaskStop' && typeof response === 'object' && response) {
       const stoppedId = readString({ ...response }, 'task_id')
       if (stoppedId) {

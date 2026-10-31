@@ -12,6 +12,17 @@ export function isAgentTaskCompleteTrackingEnabled(): boolean {
   return isAgentTaskCompleteTrackingEnabledFromState(useAppStore.getState())
 }
 
+/** A hold for background work ends with the row: a retired or settled pane holds nothing. */
+export function isPaneAgentRowWorking(paneKey: string): boolean {
+  return useAppStore.getState().agentStatusByPaneKey[paneKey]?.state === 'working'
+}
+
+export function isAgentTaskCompleteWaitingForBackgroundWork(): boolean {
+  return (
+    useAppStore.getState().settings?.notifications?.agentTaskCompleteWaitForBackgroundWork === true
+  )
+}
+
 const agentTaskCompleteTrackingEnabledListeners = new Set<() => void>()
 let agentTaskCompleteTrackingSettingsUnsubscribe: (() => void) | null = null
 let agentTaskCompleteTrackingSettingsSnapshot: string | null = null

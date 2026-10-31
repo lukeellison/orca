@@ -8342,6 +8342,8 @@
           "591fe605b9": "Terminal-Signalton",
           "55f901a59b": "Ein Coding-Agent schließt seine Aufgabe ab und wird inaktiv.",
           "ca76d06fd2": "Agentenaufgabe abgeschlossen",
+          "3e8b1f0c52": "Auf Hintergrundarbeit warten",
+          "9c4d27a6e1": "Nur benachrichtigen, wenn Hintergrund-Agents und Shells fertig sind; endlose Beobachter wie Monitore zählen nicht. Antworten, die enden, während diese Arbeit läuft, bleiben stumm, auch wenn sie eine Frage stellen.",
           "deff6d30da": "Native Systembenachrichtigungen für Ereignisse im Hintergrund.",
           "841c8c549f": "Benachrichtigungen aktivieren",
           "0fadad17ce": "Benachrichtigungston konnte nicht abgespielt werden",

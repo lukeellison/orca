@@ -6441,6 +6441,8 @@
           "591fe605b9": "Sino do Terminal",
           "55f901a59b": "Um agente de código termina e fica inativo.",
           "ca76d06fd2": "Tarefa do Agente Concluída",
+          "3e8b1f0c52": "Aguardar trabalho em segundo plano",
+          "9c4d27a6e1": "Notifica apenas quando agentes e shells em segundo plano terminarem; observadores sem fim, como monitores, não contam. Respostas que terminam enquanto esse trabalho roda ficam em silêncio, mesmo que façam uma pergunta.",
           "deff6d30da": "Notificações nativas do sistema para eventos em segundo plano.",
           "841c8c549f": "Ativar Notificações",
           "0fadad17ce": "Não foi possível reproduzir o som de notificação",

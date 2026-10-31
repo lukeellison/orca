@@ -4,6 +4,10 @@ import { mainAgentIdleSince } from './agent-hook-listener/main-agent-turn-state'
 import { claudeRowHasUnlistedLiveWork } from './agent-hook-listener/providers/claude-pane-hold-evidence'
 import { buildClaudeCachedLeadStatusPayload } from './agent-hook-listener/providers/claude-lifecycle-events'
 import {
+  claudeHeldTurnQuietDeadline,
+  releaseLapsedClaudeHeldTurn
+} from './agent-hook-listener/providers/claude-background-work'
+import {
   CLAUDE_OWED_TASK_NOTIFICATION_LEASE_MS,
   claudeOwedTaskNotificationDeadline
 } from './claude-owed-task-notifications'
@@ -11,7 +15,7 @@ import { CodexSubagentPollScheduler } from './codex-subagent-poll-scheduler'
 
 type PublishRow = (row: AgentHookEventPayload) => void
 
-/** Wake the local/remote execution host when owed notifications expire without another event. Re-read the pane so closed/moved leftovers are no-ops. */
+/** Wake the local/remote execution host when owed notifications expire, or a turn held by sub-agent shells lapses, without another event. Re-read the pane so closed/moved leftovers are no-ops. */
 export class ClaudeOwedNotificationExpiryTimers {
   private readonly wakeups = new CodexSubagentPollScheduler<PublishRow>(0, (paneKey, publish) =>
     this.restate(paneKey, publish)
@@ -41,12 +45,15 @@ export class ClaudeOwedNotificationExpiryTimers {
   /** Only an idle main agent has one: the lease does not run while it is in a turn. */
   private deadline(paneKey: string): number | undefined {
     const idleSince = mainAgentIdleSince(this.state.claudeLeadStateByPaneKey.get(paneKey))
-    return idleSince === undefined
-      ? undefined
-      : claudeOwedTaskNotificationDeadline(
-          this.state.claudeLaunchedBackgroundTasksByPaneKey.get(paneKey),
-          idleSince
-        )
+    const owed =
+      idleSince === undefined
+        ? undefined
+        : claudeOwedTaskNotificationDeadline(
+            this.state.claudeLaunchedBackgroundTasksByPaneKey.get(paneKey),
+            idleSince
+          )
+    const held = claudeHeldTurnQuietDeadline(this.state, paneKey)
+    return owed === undefined || held === undefined ? (owed ?? held) : Math.min(owed, held)
   }
 
   private restate(paneKey: string, publish: PublishRow): void {
@@ -59,6 +66,7 @@ export class ClaudeOwedNotificationExpiryTimers {
       this.arm(paneKey, publish)
       return
     }
+    releaseLapsedClaudeHeldTurn(this.state, paneKey, Date.now())
     const row = this.state.lastStatusByPaneKey.get(paneKey)
     // Use the child-end fold so expired debt produces the same row as other Claude events.
     const payload = buildClaudeCachedLeadStatusPayload(this.state, undefined, paneKey, {})

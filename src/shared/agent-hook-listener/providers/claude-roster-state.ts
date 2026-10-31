@@ -258,7 +258,7 @@ export function clearClaudePendingWaitForAgent(
 export function clearClaudeAnsweredQuestionWait(
   state: HookListenerState,
   paneKey: string
-): Pick<ClaudeLeadTurnState, 'state' | 'turnCompletedAt'> & {
+): Pick<ClaudeLeadTurnState, 'state' | 'turnCompletedAt' | 'turnHeldByPendingWork'> & {
   interrupted?: true
   workingMode?: AgentWorkingMode
   mainAgent?: AgentMainAgentStatus
@@ -293,6 +293,7 @@ export function clearClaudeAnsweredQuestionWait(
     ...(restored.turnCompletedAt !== undefined
       ? { turnCompletedAt: restored.turnCompletedAt }
       : {}),
+    ...(restored.turnHeldByPendingWork ? { turnHeldByPendingWork: true as const } : {}),
     ...(publishedMainAgent ? { mainAgent: publishedMainAgent } : {})
   }
 }

@@ -12,6 +12,7 @@ import {
   createManager
 } from './pty-connection-test-pane-fixtures'
 import { buildPaneConnectionDeps } from './pty-connection-test-deps'
+import { connectMockPanePty } from './pty-connection-test-connect-mock-pane'
 import {
   createInitialStoreState,
   buildActiveRuntimeEnvironmentState
@@ -22,6 +23,14 @@ import {
   installTerminalTestGlobals,
   restoreTerminalTestGlobals
 } from './pty-connection-test-environment'
+
+function isStatusCallback(value: unknown): value is (payload: Record<string, unknown>) => void {
+  return typeof value === 'function'
+}
+
+function isBellCallback(value: unknown): value is () => void {
+  return typeof value === 'function'
+}
 
 export function registerPtyConnectionHookCompletionBellArbitrationTests(): void {
   let mockStoreState: StoreState
@@ -149,6 +158,59 @@ export function registerPtyConnectionHookCompletionBellArbitrationTests(): void 
       )
       expect(deps.dispatchNotification).not.toHaveBeenCalledWith(
         expect.objectContaining({ source: 'terminal-bell' })
+      )
+    })
+
+    it('drops a bell during a turn background work holds open when waiting for it', async () => {
+      const transport = createMockTransport('tab-pty')
+      transportFactoryQueue.push(transport)
+      enableActiveRuntimeEnvironment()
+      mockStoreState.ptyIdsByTabId = { 'tab-1': ['tab-pty'] }
+      mockStoreState.terminalLayoutsByTabId!['tab-1'].ptyIdsByLeafId = { [LEAF_1]: 'tab-pty' }
+      mockStoreState.settings = {
+        ...mockStoreState.settings,
+        notifications: { terminalBell: true, agentTaskCompleteWaitForBackgroundWork: true }
+      }
+
+      vi.useFakeTimers()
+      const deps = createDeps()
+      await connectMockPanePty(createPane(1), createManager(1), deps)
+
+      const statusHandler = createdTransportOptions[0]?.onAgentStatus
+      const bellHandler = createdTransportOptions[0]?.onBell
+      if (!isStatusCallback(statusHandler) || !isBellCallback(bellHandler)) {
+        throw new Error('Expected hook status and bell handlers to be registered')
+      }
+      const turnCompletedAt = Date.now()
+      const lead = { state: 'done', stateStartedAt: turnCompletedAt }
+
+      statusHandler({ state: 'working', prompt: 'review the PR', agentType: 'claude' })
+      statusHandler({
+        state: 'working',
+        prompt: 'review the PR',
+        agentType: 'claude',
+        lastAssistantMessage: 'Reviewer started.',
+        turnCompletedAt,
+        turnHeldByPendingWork: true,
+        mainAgent: lead
+      })
+      bellHandler()
+      vi.advanceTimersByTime(AGENT_TASK_COMPLETE_NOTIFICATION_MAX_WAIT_MS * 2)
+      expect(deps.dispatchNotification).not.toHaveBeenCalled()
+
+      statusHandler({
+        state: 'done',
+        prompt: 'review the PR',
+        agentType: 'claude',
+        lastAssistantMessage: 'Review done.',
+        turnCompletedAt,
+        mainAgent: lead
+      })
+      bellHandler()
+      vi.advanceTimersByTime(AGENT_TASK_COMPLETE_NOTIFICATION_MAX_WAIT_MS * 2)
+      expect(deps.dispatchNotification).toHaveBeenCalledTimes(1)
+      expect(deps.dispatchNotification).toHaveBeenCalledWith(
+        expect.objectContaining({ source: 'agent-task-complete' })
       )
     })
 

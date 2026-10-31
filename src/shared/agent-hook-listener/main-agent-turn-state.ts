@@ -16,10 +16,20 @@ export type ClaudeLeadTurnState = {
   waitingToolUseId?: string
   /** End time retained while background work holds working, then repeated on all-clear done. */
   turnCompletedAt?: number
+  /** Set with turnCompletedAt when finite background work holds the turn (not watchers, leftovers or teammates). */
+  turnHeldByPendingWork?: true
+  /** When only shells hold it: their ids, so the hold lapses after the shells' window. */
+  turnHeldByShellIds?: string[]
   /** Restore the lead state displaced by a child wait; inventing working cannot later fold back to done. */
   stateBeforeWait?: Pick<
     ClaudeLeadTurnState,
-    'state' | 'outcome' | 'stateStartedAt' | 'turnCompletedAt' | 'taskWakeupTurn'
+    | 'state'
+    | 'outcome'
+    | 'stateStartedAt'
+    | 'turnCompletedAt'
+    | 'turnHeldByPendingWork'
+    | 'turnHeldByShellIds'
+    | 'taskWakeupTurn'
   >
 }
 

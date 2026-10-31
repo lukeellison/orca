@@ -8328,6 +8328,8 @@
           "591fe605b9": "Terminal Zili",
           "55f901a59b": "Bir kodlama ajanı işini bitirip boşa geçer.",
           "ca76d06fd2": "Ajan Görevi Tamamlandı",
+          "3e8b1f0c52": "Arka plan işini bekle",
+          "9c4d27a6e1": "Yalnızca arka plandaki ajanlar ve kabuklar bittiğinde bildir; monitörler gibi bitmeyen izleyiciler sayılmaz. Bu iş sürerken biten yanıtlar, soru sorsalar bile bildirim göndermez.",
           "deff6d30da": "Arka plan olayları için yerel sistem bildirimleri.",
           "841c8c549f": "Bildirimleri Etkinleştir",
           "0fadad17ce": "Bildirim sesi çalınamadı",

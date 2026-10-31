@@ -46,6 +46,10 @@ export function createTitleCompletionClaim(deps: TitleClaimDeps) {
         deps.dispatchTitle(title)
         return
       }
+      // Why: a held-open idle ends no turn; claiming one would drop a later exit notice.
+      if (options.isTurnHeldOpen?.() === true) {
+        return
+      }
       state.lastCompletedTurn = turn
       state.workingStatusObserved = false
     }, AGENT_TASK_COMPLETE_NOTIFICATION_MAX_WAIT_MS)

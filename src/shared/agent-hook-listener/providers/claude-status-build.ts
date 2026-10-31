@@ -52,6 +52,9 @@ export function buildClaudeStatusPayload(
     interrupted: mainAgentTurnInterrupted(mainAgentRecord),
     sessionBoundary: options.sessionBoundary,
     turnCompletedAt: mainAgentRecord?.turnCompletedAt,
+    ...(mainAgentRecord?.turnCompletedAt !== undefined && mainAgentRecord.turnHeldByPendingWork
+      ? { turnHeldByPendingWork: true as const }
+      : {}),
     subagents: claudeRosterToSnapshots(state.claudeSubagentRosterByPaneKey.get(paneKey)),
     mainAgent: mainAgentRecord ? claudeMainAgentStatusForPayload(mainAgentRecord) : undefined
   })

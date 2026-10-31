@@ -80,6 +80,7 @@ export type StoreState = {
     notifications?: {
       enabled?: boolean
       agentTaskComplete?: boolean
+      agentTaskCompleteWaitForBackgroundWork?: boolean
       terminalBell?: boolean
       suppressWhenFocused?: boolean
       customSoundPath?: string | null

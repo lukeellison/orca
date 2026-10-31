@@ -5,6 +5,7 @@ import { isAgentStatusHooksEnabledForAgent } from '../../../shared/agent-status-
 import { isTuiAgent } from '../../../shared/tui-agent-config'
 import type { TerminalAgent } from '../../../shared/terminal-agent'
 import { hookLaneCanAnnouncePaneTurnEnd } from './agent-hook-completion-notifications'
+import { isHookLaneTurnHeldForBackgroundWork } from './hook-lane-background-hold'
 import { hookTurnEndEvidence } from './agent-hook-turn-end-capability'
 
 /** Resolve hook authority for this agent’s end: identified announces via hooks, ambiguous retains title fallback. Title-only spins or quitting after an identified end do not end another hook turn. */
@@ -46,5 +47,14 @@ export function hookLaneTitleTurnEndEvidence(
   foregroundAgent: TerminalAgent | null
 ): 'identified' | 'ambiguous' | null {
   const agent = (title ? resolveCommittedTitleAgentType(title) : null) ?? foregroundAgent
+  const owner = useAppStore.getState().agentStatusByPaneKey[paneKey]?.agentType
+  // Why: the hook lane keeps a held-open end silent; a title claim would take the all-clear's identity.
+  if (
+    isHookLaneTurnHeldForBackgroundWork(paneKey) &&
+    hookLaneCanAnnouncePaneTurnEnd(paneKey) &&
+    (!agent || resolveCompatibleAgentTypeForOwner(owner, agent) === agent)
+  ) {
+    return 'identified'
+  }
   return hookLaneTurnEndEvidence(paneKey, ptyId, agent)
 }

@@ -17,6 +17,7 @@ function makeSettings(overrides: Partial<NotificationSettings> = {}): Notificati
   return {
     enabled: true,
     agentTaskComplete: true,
+    agentTaskCompleteWaitForBackgroundWork: false,
     terminalBell: true,
     suppressWhenFocused: false,
     customSoundId: 'system',

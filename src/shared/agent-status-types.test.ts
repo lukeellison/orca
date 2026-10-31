@@ -500,6 +500,19 @@ Fix dispatch fallback preview for normalized status prompts`
     ).toBeUndefined()
   })
 
+  it('carries turnHeldByPendingWork only as true on a held working row', () => {
+    const held = { state: 'working', turnCompletedAt: 1, turnHeldByPendingWork: true }
+    expect(
+      pickParsedAgentStatusPayload(normalizeAgentStatusPayload(held)!).turnHeldByPendingWork
+    ).toBe(true)
+    for (const payload of [
+      { ...held, state: 'done' },
+      { ...held, turnHeldByPendingWork: 'true' }
+    ]) {
+      expect(normalizeAgentStatusPayload(payload)!.turnHeldByPendingWork).toBeUndefined()
+    }
+  })
+
   it('keeps turnCompletedAt on the gated working row and its all-clear done, nowhere else', () => {
     for (const state of ['working', 'done'] as const) {
       expect(

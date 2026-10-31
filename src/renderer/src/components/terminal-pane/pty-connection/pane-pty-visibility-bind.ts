@@ -13,6 +13,7 @@ import {
   isAgentTaskCompleteNotificationEnabled,
   isAgentTaskCompleteTrackingEnabled
 } from './agent-task-complete-settings'
+import { isPaneTurnHeldForBackgroundWork } from './terminal-keydown-fit'
 import { shouldIgnoreStalePanePtyLayoutBinding } from './pane-pty-layout-binding'
 
 import type { ConnectPanePtySession } from './connect-pane-pty-session'
@@ -207,6 +208,9 @@ export function installPanePtyVisibilityBind(session: ConnectPanePtySession): vo
         isAgentTaskCompleteNotificationEnabled() &&
         hasPendingHookLaneCompletion(session.cacheKey, session.transport.getPtyId())
       ) {
+        return
+      }
+      if (isAgentTaskCompleteNotificationEnabled() && isPaneTurnHeldForBackgroundWork(session)) {
         return
       }
       session.deps.dispatchNotification({

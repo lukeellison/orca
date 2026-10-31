@@ -8422,6 +8422,8 @@
           "591fe605b9": "Terminal Bell",
           "55f901a59b": "A coding agent finishes and becomes idle.",
           "ca76d06fd2": "Agent Task Complete",
+          "3e8b1f0c52": "Wait for Background Work",
+          "9c4d27a6e1": "Only notify once background agents and shells have finished; endless watchers like monitors don't count. Replies that end while that work runs stay silent, even if they ask a question.",
           "deff6d30da": "Native system notifications for background events.",
           "841c8c549f": "Enable Notifications",
           "0fadad17ce": "Notification sound could not be played",

@@ -15,6 +15,7 @@ type HookObserverState = {
   lastCompletedTurn: number | null
   lastCompletionAt: number
   pendingHookDoneTimer: ReturnType<typeof setTimeout> | null
+  heldForBackgroundWork: boolean
 }
 
 type HookObserverOptions = {
@@ -72,8 +73,14 @@ export function createAgentCompletionHookObserver({
   recordWorkingBoundary,
   dropPendingTitle
 }: HookObserverOptions) {
+  // Why: only finite work the host identified holds a turn; unknown work announces as today.
+  function waitsForHeldWork(payload: AgentCompletionStatusSnapshot): boolean {
+    return options.waitsForBackgroundWork?.() === true && payload.turnHeldByPendingWork === true
+  }
+
   function observeHookStatus(payload: AgentCompletionStatusSnapshot): void {
     recordPaneActivity()
+    state.heldForBackgroundWork = false
     if (isRecognizedAgentType(payload.agentType)) {
       establishAgentEvidence()
     }
@@ -82,6 +89,12 @@ export function createAgentCompletionHookObserver({
         ? payload.turnCompletedAt
         : undefined
       if (turnCompletedAt !== undefined) {
+        // Why: claiming this stamp would pair it with the all-clear and swallow the one alert the user wants.
+        if (waitsForHeldWork(payload)) {
+          state.heldForBackgroundWork = true
+          options.dispatchHookLifecycle?.(payload)
+          return
+        }
         const alreadyHandled = openStampedTail(turnCompletedAt)
         if (
           state.workingStatusObserved &&
@@ -200,7 +213,9 @@ export function createAgentCompletionHookObserver({
     observeHookStatus,
     seedHookStatus: (payload: AgentCompletionStatusSnapshot) => {
       const { turnCompletedAt, ...unstampedPayload } = payload
-      if (isFiniteTurnCompletedAt(turnCompletedAt)) {
+      // Why: a held-open turn replayed while waiting is still unannounced; its all-clear must notify.
+      const heldOpenWhileWaiting = payload.state === 'working' && waitsForHeldWork(payload)
+      if (isFiniteTurnCompletedAt(turnCompletedAt) && !heldOpenWhileWaiting) {
         rememberHandledTurnCompletedAt(turnCompletedAt)
       }
       observeHookStatus(unstampedPayload)

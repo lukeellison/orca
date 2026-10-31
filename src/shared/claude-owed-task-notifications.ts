@@ -11,6 +11,17 @@ type ClaudeLaunchedBackgroundTask = {
   settled?: true
   /** A delivered notification, distinct from a lease that merely gave up waiting. */
   notificationDelivered?: true
+  /** A Monitor-tool watcher: listed as a shell but with no natural end. */
+  watcher?: true
+  /** When this shell was launched. */
+  launchedAt?: number
+  /** A sub-agent launched this shell; it owes the main agent nothing, and holds work only until that
+   * sub-agent hands back or goes quiet. */
+  launchedByAgentId?: string
+  /** Last hook event from the launching sub-agent. */
+  agentLastSeenAt?: number
+  /** When the launching sub-agent called SubagentHandback after this launch. */
+  agentHandedBackAt?: number
 }
 
 /** An idle notification lease is expectation, not proof: Stop never promises an empty queue and posts can be lost/reordered. Captured deliveries took 40–130ms; Claude idle_prompt consistently fired after 60s. */
@@ -23,7 +34,7 @@ const CLAUDE_LAUNCHED_BACKGROUND_TASK_LIMIT = 256
 export function readClaudeBackgroundTaskLaunch(
   toolName: string | undefined,
   toolResponse: unknown
-): { id: string; kind: ClaudeLaunchedBackgroundTask['kind'] } | null {
+): { id: string; kind: ClaudeLaunchedBackgroundTask['kind']; watcher?: true } | null {
   if (typeof toolResponse !== 'object' || toolResponse === null) {
     return null
   }
@@ -37,12 +48,18 @@ export function readClaudeBackgroundTaskLaunch(
   const rawShellId =
     response.backgroundTaskId ?? (toolName === 'Monitor' ? response.taskId : undefined)
   const shellId = typeof rawShellId === 'string' ? rawShellId.trim() : ''
-  return shellId.length > 0 ? { id: shellId, kind: 'shell' } : null
+  if (shellId.length === 0) {
+    return null
+  }
+  return response.backgroundTaskId === undefined && toolName === 'Monitor'
+    ? { id: shellId, kind: 'shell', watcher: true }
+    : { id: shellId, kind: 'shell' }
 }
 
 export function recordClaudeBackgroundTaskLaunch(
   tasks: ClaudeLaunchedBackgroundTasks,
-  launch: { id: string; kind: ClaudeLaunchedBackgroundTask['kind'] }
+  launch: { id: string; kind: ClaudeLaunchedBackgroundTask['kind']; watcher?: true },
+  origin?: { now: number; agentId?: string }
 ): void {
   const previous = tasks.get(launch.id)
   if (previous) {
@@ -52,7 +69,14 @@ export function recordClaudeBackgroundTaskLaunch(
     return
   }
   if (makeClaudeTaskRecordRoom(tasks)) {
-    tasks.set(launch.id, { kind: launch.kind })
+    tasks.set(launch.id, {
+      kind: launch.kind,
+      ...(launch.watcher ? { watcher: true as const } : {}),
+      ...(origin && launch.kind === 'shell' ? { launchedAt: origin.now } : {}),
+      ...(origin?.agentId !== undefined
+        ? { launchedByAgentId: origin.agentId, agentLastSeenAt: origin.now }
+        : {})
+    })
   }
 }
 
@@ -66,7 +90,7 @@ function makeClaudeTaskRecordRoom(tasks: ClaudeLaunchedBackgroundTasks): boolean
       tasks.delete(id)
       return true
     }
-    if (settledId === undefined && task.settled) {
+    if (settledId === undefined && (task.settled || task.launchedByAgentId !== undefined)) {
       settledId = id
     }
   }
@@ -131,7 +155,7 @@ export function oweClaudeShellTaskNotifications(
   now: number
 ): void {
   for (const [id, task] of tasks) {
-    if (task.kind === 'shell' && !runningShellIds.has(id)) {
+    if (task.kind === 'shell' && task.launchedByAgentId === undefined && !runningShellIds.has(id)) {
       task.notificationOwedAt ??= now
     }
   }

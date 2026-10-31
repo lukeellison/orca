@@ -30,6 +30,7 @@ function createSettings(): GlobalSettings {
     notifications: {
       enabled: true,
       agentTaskComplete: true,
+      agentTaskCompleteWaitForBackgroundWork: false,
       terminalBell: true,
       suppressWhenFocused: true,
       customSoundId: 'system',

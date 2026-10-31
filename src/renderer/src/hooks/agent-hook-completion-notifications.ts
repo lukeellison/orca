@@ -10,6 +10,7 @@ import { dispatchTerminalNotification } from '@/components/terminal-pane/use-not
 import { collectLeafIdsInOrder } from '@/components/terminal-pane/layout-serialization'
 import { getPtyIdForPaneKey } from './pane-key-pty-id'
 import { dispatchAgentHookTerminalLifecycle } from '@/components/terminal-pane/agent-hook-terminal-lifecycle'
+import { isAgentTaskCompleteWaitingForBackgroundWork } from '@/components/terminal-pane/pty-connection/agent-task-complete-settings'
 import {
   isAgentHookCompletionTrackingEnabled,
   shouldSyncAgentHookCompletionForStoreUpdate,
@@ -209,6 +210,7 @@ function createCoordinator(paneKey: string, worktreeId: string): AgentCompletion
       hasChildProcesses: false
     }),
     dispatchHookLifecycle: (payload) => dispatchAgentHookTerminalLifecycle(paneKey, payload),
+    waitsForBackgroundWork: isAgentTaskCompleteWaitingForBackgroundWork,
     dispatchCompletion: (title, meta) => {
       if (!hookLaneDispatchEnabled(paneKey)) {
         return
@@ -305,6 +307,10 @@ export function hookLaneCanAnnouncePaneTurnEnd(paneKey: string): boolean {
   const coordinator = coordinatorsByPaneKey.get(paneKey)?.coordinator
   return coordinator?.canAnnounceCompletion() === true && hookLaneDispatchEnabled(paneKey)
 }
+
+/** The hook lane kept this pane's latest turn end quiet for background work; callers also check the row still works. */
+export const hookLaneHoldsTurnForBackgroundWork = (paneKey: string): boolean =>
+  coordinatorsByPaneKey.get(paneKey)?.coordinator.isHoldingTurnForBackgroundWork() === true
 
 export function hasPendingHookLaneCompletion(paneKey: string, ptyId: string | null): boolean {
   return (

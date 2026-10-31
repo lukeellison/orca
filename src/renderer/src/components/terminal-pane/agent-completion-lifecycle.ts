@@ -10,6 +10,7 @@ type LifecycleState = {
   lastAttentionToken: string | null
   requiresFreshWorking: boolean
   pendingHookDoneTimer: ReturnType<typeof setTimeout> | null
+  heldForBackgroundWork: boolean
 }
 
 type LifecycleOptions = {
@@ -51,6 +52,7 @@ export function createAgentCompletionLifecycle({
     state.lastCompletionSource = null
     state.lastCompletionIdentity = null
     state.lastAttentionToken = null
+    state.heldForBackgroundWork = false
     processState.lastForegroundAgent = null
     processState.hasAgentRunEvidence = false
     state.requiresFreshWorking = options.requireFreshWorking ?? false

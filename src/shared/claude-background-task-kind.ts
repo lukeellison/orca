@@ -9,6 +9,7 @@ export function classifyClaudeBackgroundTaskKind(taskType: unknown): AgentChildW
     case 'teammate':
       return 'agent'
     case 'local_workflow':
+    case 'workflow':
       return 'workflow'
     case 'local_bash':
     case 'shell':

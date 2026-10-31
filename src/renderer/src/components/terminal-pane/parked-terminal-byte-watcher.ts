@@ -27,6 +27,7 @@ import {
 } from './terminal-side-effect-facts-handler'
 import { dispatchTerminalNotification } from './use-notification-dispatch'
 import { hasPendingHookLaneCompletion } from '@/hooks/agent-hook-completion-notifications'
+import { isHookLaneTurnHeldForBackgroundWork } from '@/hooks/hook-lane-background-hold'
 import { hookLaneTitleTurnEndEvidence } from '@/hooks/agent-hook-turn-end-ownership'
 import { acquireHiddenRendererPtyDeliveryClaim } from './pty-renderer-delivery-claims'
 import { isRemoteRuntimePtyId } from '../../../../shared/remote-runtime/remote-runtime-pty-id'
@@ -123,9 +124,10 @@ export function startParkedTerminalByteWatcher(
         return
       }
       pendingBellNotification = false
-      // Why: the hook lane's pending Done announces this burst's turn end, superseding the BEL as a pane completion does.
+      // Why: the hook lane's pending Done (or its wait for background work) owns this burst's turn end, superseding the BEL.
       if (
-        hasPendingHookLaneCompletion(paneKey, ptyId) &&
+        (hasPendingHookLaneCompletion(paneKey, ptyId) ||
+          isHookLaneTurnHeldForBackgroundWork(paneKey)) &&
         isAgentTaskCompleteOsNotificationEnabled(useAppStore.getState())
       ) {
         return

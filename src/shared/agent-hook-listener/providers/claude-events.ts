@@ -30,6 +30,7 @@ import {
   claudeRowHasUnlistedLiveWork
 } from './claude-pane-hold-evidence'
 import { buildClaudeStatusPayload } from './claude-status-build'
+import { claudeHeldTurnWorkFields, trackClaudeSubagentShells } from './claude-background-work'
 import { trackClaudeTaskNotificationDelivery } from './claude-task-notification-delivery'
 import { recordClaudeTeammateSpawn } from './claude-teammate-spawn'
 
@@ -95,6 +96,7 @@ export function normalizeClaudeEvent(
   if (eventName === 'PostToolUse' && eventAgentId === undefined) {
     recordClaudeTeammateSpawn(state, paneKey, hookPayload)
   }
+  trackClaudeSubagentShells(state, paneKey, eventName, eventAgentId, hookPayload, Date.now())
   const sessionCrons = hookPayload['session_crons']
   const sessionCronInventoryPresent = Array.isArray(sessionCrons)
   const hasActiveSessionCron = sessionCronInventoryPresent && sessionCrons.length > 0
@@ -254,6 +256,12 @@ export function normalizeClaudeEvent(
               // Keep the displaced lead end time so later child drain belongs to the same turn.
               ...(previousLead.turnCompletedAt !== undefined
                 ? { turnCompletedAt: previousLead.turnCompletedAt }
+                : {}),
+              ...(previousLead.turnHeldByPendingWork
+                ? {
+                    turnHeldByPendingWork: true as const,
+                    turnHeldByShellIds: previousLead.turnHeldByShellIds
+                  }
                 : {})
             }
         : undefined
@@ -302,7 +310,8 @@ export function normalizeClaudeEvent(
     ...(isWaitingInducing && eventAgentId ? { waitingAgentId: eventAgentId } : {}),
     ...(isAskUserQuestionWait && waitingToolUseId !== undefined ? { waitingToolUseId } : {}),
     ...(stateBeforeWait ? { stateBeforeWait } : {}),
-    ...(turnCompletedAt !== undefined ? { turnCompletedAt } : {})
+    ...(turnCompletedAt !== undefined ? { turnCompletedAt } : {}),
+    ...claudeHeldTurnWorkFields(state, paneKey, hookPayload, turnCompletedAt)
   })
 
   const effectiveRoster = state.claudeSubagentRosterByPaneKey.get(paneKey)

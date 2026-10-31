@@ -60,6 +60,7 @@ function settings(overrides: Partial<NotificationSettings> = {}): NotificationSe
   return {
     enabled: true,
     agentTaskComplete: true,
+    agentTaskCompleteWaitForBackgroundWork: false,
     terminalBell: true,
     suppressWhenFocused: false,
     customSoundId: 'system',

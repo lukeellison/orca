@@ -28,6 +28,8 @@ export type CompletionState = {
   pendingHookDoneTimer: ReturnType<typeof setTimeout> | null
   pendingHookDoneTitle: string | null
   pendingHookDonePayload: AgentCompletionStatusSnapshot | null
+  /** The latest hook row was a turn held by background work the user waits for. */
+  heldForBackgroundWork: boolean
 }
 
 type ProcessState = {

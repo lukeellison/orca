@@ -44,7 +44,8 @@ export function createAgentCompletionCoordinator(
     lastAttentionToken: null,
     pendingHookDoneTimer: null,
     pendingHookDoneTitle: null,
-    pendingHookDonePayload: null
+    pendingHookDonePayload: null,
+    heldForBackgroundWork: false
   }
   // Why: output/title activity can arrive before async PTY bind; only re-arm cadence after bind starts process tracking.
   const processState = {
@@ -316,6 +317,7 @@ export function createAgentCompletionCoordinator(
     observeForegroundAgentProcess: processMonitor.observeRecognizedProcess,
     hasPendingHookDoneCompletion: lifecycle.hasPendingHookDoneCompletion,
     canAnnounceCompletion: notification.canAnnounceCompletion,
+    isHoldingTurnForBackgroundWork: () => completionState.heldForBackgroundWork,
     resetCompletionState: lifecycle.resetCompletionState,
     dispose: lifecycle.dispose
   }

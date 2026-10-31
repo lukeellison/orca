@@ -6,6 +6,8 @@ import type { NotificationSourceId } from './notification-source'
 export type NotificationSettings = {
   enabled: boolean
   agentTaskComplete: boolean
+  /** Skip turn ends that background work (sub-agents, shells, monitors) holds open; notify once it all finishes. */
+  agentTaskCompleteWaitForBackgroundWork: boolean
   terminalBell: boolean
   suppressWhenFocused: boolean
   customSoundId:

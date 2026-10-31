@@ -43,6 +43,8 @@ export type AgentCompletionCoordinatorOptions = {
   dispatchCompletion: (title: string, meta?: AgentCompletionDispatchMeta) => void
   dispatchAttention?: (title: string, meta: AgentAttentionDispatchMeta) => void
   dispatchHookLifecycle?: (payload: AgentCompletionStatusSnapshot) => void
+  /** True keeps turn ends that background work holds open silent; the later all-clear announces instead. */
+  waitsForBackgroundWork?: () => boolean
   shouldSuppressProcessReplacementCompletion?: (
     exited: RecognizedAgentProcess,
     replacement: RecognizedAgentProcess
@@ -56,6 +58,8 @@ export type AgentCompletionCoordinatorOptions = {
     title: string | null,
     foregroundAgent: RecognizedAgentProcess['agent'] | null
   ) => 'identified' | 'ambiguous' | null
+  /** Background work holds the turn open and the hook lane waits for it; an owned idle then ends no turn. */
+  isTurnHeldOpen?: () => boolean
   /** An idle edge whose turn end the hook lane announces still ends this output burst. */
   onHookOwnedTitleIdle?: () => void
   /** Whether a hook snapshot's end is hook-owned on this pane (else main's behavior exactly). */
@@ -80,6 +84,8 @@ export type AgentCompletionCoordinator = {
   hasPendingHookDoneCompletion: () => boolean
   /** Whether a turn end observed now could be announced (live, with agent evidence, not re-arming). */
   canAnnounceCompletion: () => boolean
+  /** The latest hook row is a turn held by finite background work while the user waits for it. */
+  isHoldingTurnForBackgroundWork: () => boolean
   resetCompletionState: (options?: { requireFreshWorking?: boolean }) => void
   dispose: () => void
 }

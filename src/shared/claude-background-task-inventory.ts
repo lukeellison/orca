@@ -23,6 +23,11 @@ const CLAUDE_TERMINAL_BACKGROUND_TASK_STATUSES = new Set([
   'timed_out'
 ])
 
+export function isTerminalClaudeBackgroundTaskStatus(status: unknown): boolean {
+  const normalized = typeof status === 'string' ? status.trim().toLowerCase() : ''
+  return normalized.length > 0 && CLAUDE_TERMINAL_BACKGROUND_TASK_STATUSES.has(normalized)
+}
+
 /** Agent entries from Stop/SubagentStop background_tasks; non-agent tasks do not become rows. */
 export type ClaudeBackgroundAgentTask = {
   id: string
@@ -64,9 +69,7 @@ export function readClaudeBackgroundAgentTasks(hookPayload: Record<string, unkno
     }
     const obj = item as Record<string, unknown>
     const taskType = typeof obj.type === 'string' ? obj.type.trim().toLowerCase() : ''
-    const taskStatus = typeof obj.status === 'string' ? obj.status.trim().toLowerCase() : ''
-    const isTerminal =
-      taskStatus.length > 0 && CLAUDE_TERMINAL_BACKGROUND_TASK_STATUSES.has(taskStatus)
+    const isTerminal = isTerminalClaudeBackgroundTaskStatus(obj.status)
     if (taskType.length === 0) {
       truncated = true
       hasRunningNonAgentTask ||= !isTerminal
